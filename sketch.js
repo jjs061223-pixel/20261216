@@ -1,1211 +1,222 @@
-// ==========================================
-// 朱自清《背影》國文成語闖關遊戲 - sketch.js
-// ==========================================
+// ============================================================
+// 朱自清《背影》：月台上的橘子 — 國文填字闖關遊戲
+// ============================================================
 
-// 遊戲狀態管理：'COVER'(封面), 'RULES'(規則), 'PLAYING'(遊戲中), 'GAMEOVER_CRASH'(撞車動畫中), 'WIN'(成功闖關), 'LOSE'(闖關失敗)
-let gameState = 'COVER';
+// -------------------- 遊戲狀態與全域變數 --------------------
+let gameState = 'COVER'; // 目前遊戲狀態：COVER(封面), RULES(規則), PLAYING(遊玩), TRAIN_ATTACK(火車撞擊), WIN(成功), LOSE(失敗)
+let score = 0;           // 玩家目前分數（滿分 4 分）
+let totalOranges = 4;    // 軌道上的橘子總數（共 4 顆）
+let currentTarget = 0;   // 目前正在挑戰的橘子索引（0 ~ 3）
+let isQuestionOpen = false; // 是否正在顯示答題視窗
+let showHint = false;    // 是否顯示提示者
+let screenShake = 0;     // 畫面震動強度（火車撞擊時使用）
 
-// 遊戲核心變數
-let score = 0;                 // 玩家目前分數 (滿分4分)
-let playerX = 0;               // 朱自清（玩家）目前的 X 座標
-let targetX = 0;               // 朱自清（玩家）目標移動的 X 座標
-let playerY = 0;               // 朱自清（玩家）的 Y 座標
-let playerScale = 1.55;        // 朱自清（玩家）放大倍率（可依喜好調整，例如 1.4 ~ 1.8）
-let trainX = 0;                // 火車目前的 X 座標
-let trainBaseX = 0;            // 火車初始待機位置（僅露出車頭）
-let trackY = 0;                // 鐵軌的 Y 座標
+// 提示者動畫相關變數
+let hintPresenterX = 0;       // 提示者目前的 X 座標（動態滑入）
+let hintPresenterTargetX = 0; // 提示者目標 X 座標
+let hintPresenterY = 0;       // 提示者 Y 座標
+let hintPresenterAlpha = 0;   // 提示者透明度（淡入效果）
 
-// 橘子與題目狀態
-let oranges = [];              // 存放 4 顆橘子的陣列
-let activeQuestionIndex = -1;  // 目前正在作答的橘子編號 (-1 代表尚未觸發題目)
-let canMove = true;            // 玩家是否可以透過左右鍵移動
-let hintMessage = "";          // 畫面上的操作提示文字
+// 物件陣列
+let oranges = [];        // 存放 4 顆橘子的座標與狀態
+let askers = [];         // 存放 3 位提問者角色的資訊與動畫
+let fireworks = [];      // 存放過關煙花的粒子
+let leaves = [];         // 存放封面與背景飄落的秋葉
+let smokeParticles = []; // 存放火車頭冒出的白煙
 
-// 視覺特效陣列
-let fireworks = [];            // 成功闖關時的煙火陣列
-let shakeAmount = 0;           // 撞擊時的畫面震動強度
-let fallLeaves = [];           // 封面與背景飄落的秋葉
+// 玩家（朱自清）物件
+let player = {
+  x: 120,                // 玩家 X 座標
+  y: 0,                  // 玩家 Y 座標（隨視窗高度動態更新）
+  speed: 5,              // 左右移動速度
+  facing: 1,             // 面向方向（1 為右，-1 為左）
+  walkCycle: 0,          // 走路擺動動畫計數器
+  canMove: true          // 是否允許玩家用方向鍵移動（答題中會鎖定）
+};
 
-// 國文四字成語題庫（結合《背影》情境與常見成語）
+// 火車物件（平時在右側只露出車頭，答錯時整列衝出）
+let train = {
+  x: 0,                  // 火車頭前端的 X 座標
+  baseX: 0,              // 火車待機時的 X 座標（僅露出車頭）
+  speed: 0,              // 火車衝撞時的速度
+  wheelAngle: 0          // 車輪旋轉角度
+};
+
+// 當前抽到的題目資訊
+let currentQuestion = null;
+let currentAsker = null;
+let feedbackText = '';   // 答對時的短暫回饋文字
+let feedbackTimer = 0;   // 回饋文字顯示倒數計時
+
+// 音效環境（使用 Web Audio API 合成，不需額外下載音檔）
+let audioCtx = null;
+
+// UI 按鈕範圍（方便點擊判定）
+let startBtn = { x: 0, y: 0, w: 220, h: 64 };
+let rulesStartBtn = { x: 0, y: 0, w: 220, h: 60 };
+let retryBtn = { x: 0, y: 0, w: 220, h: 60 };
+let hintBtn = { x: 0, y: 0, w: 150, h: 42 };
+let optionButtons = [];  // 存放 4 個選項按鈕的點擊區域
+
+// -------------------- 題庫資料（3 位提問者，每位各 2 題） --------------------
+// askerId 對應：0=提問者1(站長), 1=提問者2(老茶客), 2=提問者3(報童)
 const questionBank = [
+  // 提問者 1（月台站長）的題庫（2 題）
   {
-    prefix: "蹣跚",
-    suffix: "影",
-    answer: "背",
-    options: ["背", "身", "人", "黑"],
-    meaning: "形容走路緩慢搖擺的樣子，出自朱自清描寫父親過鐵道買橘子的經典畫面。"
+    askerId: 0,
+    word: '蹣＿而行',
+    options: ['跚', '珊', '刪', '山'],
+    answer: 0,
+    hint: '朱自清父親穿過鐵道時步伐搖晃不穩的樣子，部首是「足」喔！'
   },
   {
-    prefix: "禍不",
-    suffix: "行",
-    answer: "單",
-    options: ["雙", "單", "獨", "孤"],
-    meaning: "指不幸的事接二連三地發生。文中提及祖母去世、父親差使交卸正是如此。"
+    askerId: 0,
+    word: '禍不＿行',
+    options: ['單', '獨', '雙', '孤'],
+    answer: 0,
+    hint: '形容不幸的事情接二連三地發生，和「福無雙至」相對。'
+  },
+  // 提問者 2（老茶客）的題庫（2 題）
+  {
+    askerId: 1,
+    word: '觸目＿懷',
+    options: ['傷', '感', '心', '哀'],
+    answer: 0,
+    hint: '看到父親艱難的背影，心裡感到非常難過、悲痛。'
   },
   {
-    prefix: "觸目",
-    suffix: "懷",
-    answer: "傷",
-    options: ["感", "悲", "傷", "痛"],
-    meaning: "看到眼前的景物，內心感到悲傷。形容朱自清看到家中變故時的心情。"
+    askerId: 1,
+    word: '情＿於中',
+    options: ['鬱', '育', '裕', '癒'],
+    answer: 0,
+    hint: '形容感情積聚在心裡，無法排解，部首非常複雜喔！'
+  },
+  // 提問者 3（報童）的題庫（2 題）
+  {
+    askerId: 2,
+    word: '＿極而泣',
+    options: ['喜', '笑', '悲', '樂'],
+    answer: 0,
+    hint: '高興到了極點，忍不住流下眼淚，形容父親看到兒子平安時的喜悅。'
   },
   {
-    prefix: "情鬱",
-    suffix: "中",
-    answer: "於",
-    options: ["在", "於", "之", "其"],
-    meaning: "感情積聚在心裡。形容朱自清對父親深沉的愛與愧疚交織的情感。"
-  },
-  {
-    prefix: "晶瑩",
-    suffix: "透",
-    answer: "剔",
-    options: ["踢", "剔", "惕", "梯"],
-    meaning: "光亮而透明。常形容淚水或如寶石般珍貴的事物。"
-  },
-  {
-    prefix: "無微",
-    suffix: "至",
-    answer: "不",
-    options: ["沒", "無", "不", "未"],
-    meaning: "形容關懷、照顧得非常細心周到，就像父親對兒子的愛。"
+    askerId: 2,
+    word: '晶＿剔透',
+    options: ['瑩', '營', '螢', '盈'],
+    answer: 0,
+    hint: '形容眼淚或光亮的東西非常清澈明亮，底下是「玉」字。'
   }
 ];
 
-// 本局隨機抽出的 4 道題目
-let currentQuestions = [];
+let roundQuestions = []; // 本局遊戲從題庫中抽出來的 4 道題目
 
-// 按鈕區塊資訊（用於滑鼠點擊偵測）
-let startBtn = {};
-let goBtn = {};
-let retryBtn = {};
-let optionBtns = [];
-
-// 音效系統 (Web Audio API，免外部音檔)
-let audioCtx;
-
-// ==========================================
-// 1. p5.js 初始化設定
-// ==========================================
+// -------------------- p5.js 初始化函式 --------------------
 function setup() {
-  // 建立全螢幕畫布
-  createCanvas(windowWidth, windowHeight);
-  // 設定文字對齊基準與中文字體
-  textAlign(CENTER, CENTER);
-  textFont('Microsoft JhengHei, PingFang TC, Noto Sans TC, sans-serif');
+  createCanvas(windowWidth, windowHeight); // 建立全螢幕響應式畫布
+  textAlign(CENTER, CENTER);               // 文字預設水平垂直置中
+  initLeaves();                            // 初始化飄落的秋葉
+  resetGameData();                         // 初始化遊戲角色、橘子與題庫
+}
 
-  // 初始化飄落秋葉裝飾
+// 當瀏覽器視窗改變大小時自動調整畫布
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  updateLayoutPositions();
+}
+
+// 初始化秋葉粒子
+function initLeaves() {
+  leaves = [];
   for (let i = 0; i < 20; i++) {
-    fallLeaves.push({
+    leaves.push({
       x: random(width),
       y: random(height),
       size: random(8, 16),
-      speedY: random(0.5, 1.5),
-      speedX: random(-0.5, 0.5),
-      angle: random(TWO_PI)
+      speedX: random(-0.5, -1.5),
+      speedY: random(0.6, 1.8),
+      angle: random(TWO_PI),
+      spin: random(-0.04, 0.04),
+      color: random(['#D97724', '#C45A1A', '#E6A03C', '#9E3D14'])
     });
   }
-
-  // 初始化遊戲物件位置
-  initGamePositions();
 }
 
-// ==========================================
-// 2. 響應式視窗縮放處理
-// ==========================================
-function windowResized() {
-  // 當瀏覽器視窗大小改變時，重新調整畫布為全螢幕
-  resizeCanvas(windowWidth, windowHeight);
-  // 重新計算軌道、人物、橘子與火車的相對位置
-  recalculateLayout();
-}
-
-// 重新計算響應式座標（確保不同螢幕尺寸都能完美顯示）
-function recalculateLayout() {
-  trackY = height * 0.72; // 鐵軌位於畫面下方 72% 處
-  // 角色放大後，底腳距離中心點約 26 * playerScale，微調 Y 座標讓腳剛好踩在鐵軌上
-  playerY = trackY - 26 * playerScale;
-  trainBaseX = width - 90; // 火車平時只在右側露出車頭
-
-  // 若還在遊戲中，按比例更新人物與橘子位置
-  let startX = width * 0.12;
-  let endX = width * 0.78;
-
-  if (oranges.length === 4) {
-    for (let i = 0; i < 4; i++) {
-      // 將 4 顆橘子均勻且有間隔地分布在鐵軌上
-      oranges[i].x = lerp(startX + (endX - startX) * 0.18, endX, i / 3);
-      oranges[i].y = trackY - 18;
-    }
-  }
-
-  // 更新玩家目標位置
-  if (score === 0) {
-    targetX = startX;
-  } else if (score <= 4) {
-    targetX = oranges[score - 1].x;
-  }
-  playerX = targetX;
-  if (gameState !== 'GAMEOVER_CRASH') {
-    trainX = trainBaseX;
-  }
-}
-
-// ==========================================
-// 3. 初始化 / 重置遊戲資料
-// ==========================================
-function initGamePositions() {
+// 重置遊戲所有數值與狀態
+function resetGameData() {
   score = 0;
-  activeQuestionIndex = -1;
-  canMove = true;
-  hintMessage = "請按鍵盤【右方向鍵 →】前進撿取第一顆橘子！";
+  currentTarget = 0;
+  isQuestionOpen = false;
+  showHint = false;
+  screenShake = 0;
+  feedbackText = '';
+  feedbackTimer = 0;
+  currentQuestion = null;
+  currentAsker = null;
   fireworks = [];
-  shakeAmount = 0;
+  smokeParticles = [];
+  hintPresenterAlpha = 0;
 
-  // 從題庫中隨機挑選 4 題不重複的題目
-  let shuffled = shuffle([...questionBank]);
-  currentQuestions = shuffled.slice(0, 4);
+  player.facing = 1;
+  player.canMove = true;
+  player.walkCycle = 0;
+  train.speed = 0;
 
-  trackY = height * 0.72;
-  playerY = trackY - 26 * playerScale;
+  // 3 位提問者角色資料（保留月台辨識度與暖色插畫細節）
+  askers = [
+    { id: 0, role: 'stationmaster', name: '提問者1：月台站長', color: '#2E4C73', hatColor: '#1C2E47', accent: '#E2B447' },
+    { id: 1, role: 'teaGuest',      name: '提問者2：老茶客',     color: '#6B4C35', hatColor: '#3A281C', accent: '#C89D66' },
+    { id: 2, role: 'newsboy',       name: '提問者3：報童',       color: '#4B6B43', hatColor: '#2E4529', accent: '#F2E5C6' }
+  ];
 
-  let startX = width * 0.12;
-  let endX = width * 0.78;
-  playerX = startX;
-  targetX = startX;
+  // 從題庫中隨機洗牌並抽出 4 題
+  let shuffled = [...questionBank].sort(() => random() - 0.5);
+  roundQuestions = shuffled.slice(0, totalOranges);
 
-  trainBaseX = width - 90;
-  trainX = trainBaseX;
-
-  // 建立 4 顆橘子物件（有間隔地排列在軌道上）
+  // 初始化 4 顆橘子狀態
   oranges = [];
-  for (let i = 0; i < 4; i++) {
-    let ox = lerp(startX + (endX - startX) * 0.18, endX, i / 3);
+  for (let i = 0; i < totalOranges; i++) {
     oranges.push({
-      index: i,
-      x: ox,
-      y: trackY - 18,
-      collected: false, // 是否已被撿取
-      question: currentQuestions[i]
+      x: 0,
+      y: 0,
+      collected: false,
+      question: roundQuestions[i],
+      askerId: roundQuestions[i].askerId,
+      bobOffset: random(TWO_PI)
     });
   }
+
+  updateLayoutPositions();
+  player.x = width * 0.1;
 }
 
-// ==========================================
-// 4. 主繪圖迴圈 (每秒執行約 60 次)
-// ==========================================
-function draw() {
-  // 畫面震動效果（撞車時觸發）
-  push();
-  if (shakeAmount > 0) {
-    translate(random(-shakeAmount, shakeAmount), random(-shakeAmount, shakeAmount));
-    shakeAmount *= 0.92; // 震動逐漸減弱
-    if (shakeAmount < 0.5) shakeAmount = 0;
-  }
+// 依據目前視窗寬高動態更新所有元素座標
+function updateLayoutPositions() {
+  let trackY = height * 0.72;
+  player.y = trackY - 38;
 
-  // 根據不同遊戲狀態切換畫面
-  if (gameState === 'COVER') {
-    drawCoverScreen();
-  } else if (gameState === 'RULES') {
-    drawRulesScreen();
-  } else if (gameState === 'PLAYING' || gameState === 'GAMEOVER_CRASH') {
-    drawGameScene();
-  } else if (gameState === 'WIN') {
-    drawWinScreen();
-  } else if (gameState === 'LOSE') {
-    drawLoseScreen();
-  }
-  pop();
-}
-
-// ==========================================
-// 5. 畫面繪製：精美封面 (COVER)
-// ==========================================
-function drawCoverScreen() {
-  // 繪製復古懷舊暖陽漸層背景
-  drawSunsetGradient();
-  drawFallingLeaves();
-
-  // 繪製中央精緻書卷卡片
-  let cardW = min(width * 0.85, 680);
-  let cardH = min(height * 0.75, 480);
-  let cardX = width / 2 - cardW / 2;
-  let cardY = height / 2 - cardH / 2;
-
-  // 卡片陰影與宣紙底色
-  fill(40, 25, 15, 80);
-  noStroke();
-  rect(cardX + 10, cardY + 12, cardW, cardH, 20);
-
-  fill(252, 246, 232);
-  stroke(160, 110, 60);
-  strokeWeight(4);
-  rect(cardX, cardY, cardW, cardH, 20);
-
-  // 內框裝飾線
-  noFill();
-  stroke(210, 170, 120);
-  strokeWeight(1.5);
-  rect(cardX + 14, cardY + 14, cardW - 28, cardH - 28, 12);
-
-  // 繪製封面主題插畫：一顆大橘子
-  drawOrangeIcon(width / 2, cardY + cardH * 0.24, 34);
-
-  // 主標題
-  fill(90, 45, 20);
-  noStroke();
-  textSize(min(width * 0.065, 44));
-  textStyle(BOLD);
-  text("背影・橘子鐵道大冒險", width / 2, cardY + cardH * 0.45);
-
-  // 副標題
-  fill(140, 85, 45);
-  textSize(min(width * 0.032, 20));
-  textStyle(NORMAL);
-  text("—— 朱自清的父愛記憶與國文成語挑戰 ——", width / 2, cardY + cardH * 0.56);
-
-  // 裝飾分隔線
-  stroke(210, 170, 120);
-  line(width / 2 - 120, cardY + cardH * 0.63, width / 2 + 120, cardY + cardH * 0.63);
-
-  // 開始遊戲按鈕
-  let btnW = 220;
-  let btnH = 58;
-  let btnX = width / 2 - btnW / 2;
-  let btnY = cardY + cardH * 0.72;
-  startBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
-
-  let isHover = isMouseOver(startBtn);
-  fill(isHover ? color(235, 110, 30) : color(215, 90, 20));
-  noStroke();
-  rect(btnX, btnY, btnW, btnH, 30);
-
-  // 按鈕高光與文字
-  fill(255);
-  textSize(24);
-  textStyle(BOLD);
-  text("開始遊戲", width / 2, btnY + btnH / 2);
-}
-
-// ==========================================
-// 6. 畫面繪製：遊戲規則介紹 (RULES)
-// ==========================================
-function drawRulesScreen() {
-  drawSunsetGradient();
-  drawFallingLeaves();
-
-  let cardW = min(width * 0.88, 720);
-  let cardH = min(height * 0.82, 540);
-  let cardX = width / 2 - cardW / 2;
-  let cardY = height / 2 - cardH / 2;
-
-  // 卡片底色
-  fill(253, 248, 238);
-  stroke(130, 85, 45);
-  strokeWeight(4);
-  rect(cardX, cardY, cardW, cardH, 20);
-
-  // 標題
-  fill(90, 45, 20);
-  noStroke();
-  textSize(min(width * 0.055, 34));
-  textStyle(BOLD);
-  text("📜 浦口車站・闖關規則說明", width / 2, cardY + 55);
-
-  // 故事背景引文
-  fill(242, 230, 208);
-  rect(cardX + 35, cardY + 90, cardW - 70, 68, 10);
-  fill(110, 65, 30);
-  textSize(min(width * 0.028, 16));
-  textStyle(ITALIC);
-  text("「我買幾個橘子去。你就在此地，不要走動。」\n你將化身朱自清，穿越鐵道拾起父親滿滿的愛！", width / 2, cardY + 124);
-
-  // 條列式規則說明
-  textAlign(LEFT, CENTER);
-  textStyle(NORMAL);
-  fill(60, 40, 25);
-  let fontSize = min(width * 0.03, 18);
-  textSize(fontSize);
-
-  let rules = [
-    "🍊 收集橘子：軌道上有 4 顆橘子，每顆代表一道「四字成語」填字題。",
-    "⌨️ 移動操作：使用鍵盤【← 左鍵】與【→ 右鍵】沿著鐵軌移動。",
-    "🔔 答題得分：選出正確的缺漏字即可獲得 1 分（滿分 4 分過關）。",
-    "🚂 鐵道危機：右側軌道停著一輛火車！只要答錯任何一題，火車就會",
-    "      全速衝出撞飛朱自清，遊戲直接結束（K.O.）！"
-  ];
-
-  let startTextY = cardY + 195;
-  let lineGap = (cardH - 290) / 4.2;
-  for (let i = 0; i < rules.length; i++) {
-    text(rules[i], cardX + 45, startTextY + i * lineGap);
-  }
-
-  // 恢復置中對齊並繪製「出發闖關」按鈕
-  textAlign(CENTER, CENTER);
-  let btnW = 230;
-  let btnH = 54;
-  let btnX = width / 2 - btnW / 2;
-  let btnY = cardY + cardH - 78;
-  goBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
-
-  let isHover = isMouseOver(goBtn);
-  fill(isHover ? color(46, 139, 87) : color(34, 115, 70));
-  noStroke();
-  rect(btnX, btnY, btnW, btnH, 28);
-
-  fill(255);
-  textSize(22);
-  textStyle(BOLD);
-  text("出發闖關！", width / 2, btnY + btnH / 2);
-}
-
-// ==========================================
-// 7. 畫面繪製：主要遊戲場景 (PLAYING / CRASH)
-// ==========================================
-function drawGameScene() {
-  // 1. 繪製復古火車站背景（天空、月台、柱子、時鐘、遠景）
-  drawTrainStationBackground();
-
-  // 2. 繪製鐵軌
-  drawRailwayTrack();
-
-  // 3. 繪製 4 顆橘子
+  let startX = width * 0.25;
+  let endX = width * 0.72;
   for (let i = 0; i < oranges.length; i++) {
-    let o = oranges[i];
-    if (!o.collected) {
-      // 橘子上下微幅漂浮動畫
-      let floatY = o.y + sin(frameCount * 0.08 + i) * 4;
-      drawOrangeIcon(o.x, floatY, 22);
-
-      // 標示題號
-      fill(255);
-      stroke(120, 60, 10);
-      strokeWeight(2);
-      textSize(13);
-      text(`第${i + 1}題`, o.x, floatY + 28);
-    }
+    oranges[i].x = map(i, 0, totalOranges - 1, startX, endX);
+    oranges[i].y = trackY - 22;
   }
 
-  // 4. 更新並繪製放大的朱自清（玩家角色）
-  if (gameState === 'PLAYING') {
-    handlePlayerMovement();
-    // 平滑移動插值
-    playerX = lerp(playerX, targetX, 0.15);
-    drawZhuZiqing(playerX, playerY, false);
-  } else if (gameState === 'GAMEOVER_CRASH') {
-    // 被火車撞飛的旋轉拋飛動畫
-    playerX -= 18;
-    playerY -= 8;
-    drawZhuZiqing(playerX, playerY, true);
+  train.baseX = width - 115;
+  if (gameState !== 'TRAIN_ATTACK') {
+    train.x = train.baseX;
   }
 
-  // 5. 繪製火車（平時只在最右側露出車頭；答錯時整輛衝出撞擊）
-  if (gameState === 'GAMEOVER_CRASH') {
-    trainX -= 28; // 火車高速向左衝撞！
-    // 當火車完全衝過畫面後，切換到失敗結尾畫面
-    if (trainX < -600) {
-      gameState = 'LOSE';
-    }
-  }
-  drawTrain(trainX, trackY);
-
-  // 6. 繪製頂部計分板與提示列
-  drawHUD();
-
-  // 7. 若目前正在答題中，繪製成語填字題目彈窗
-  if (gameState === 'PLAYING' && activeQuestionIndex !== -1) {
-    drawQuestionModal(oranges[activeQuestionIndex]);
-  }
-}
-
-// ==========================================
-// 8. 處理玩家鍵盤左右移動與橘子碰撞偵測
-// ==========================================
-function handlePlayerMovement() {
-  // 只有在沒有彈出題目視窗時，才允許玩家用左右鍵移動
-  if (activeQuestionIndex !== -1 || !canMove) return;
-
-  let moveSpeed = width * 0.0055; // 根據螢幕寬度調整移動速度
-
-  if (keyIsDown(RIGHT_ARROW)) {
-    targetX += moveSpeed;
-  }
-  if (keyIsDown(LEFT_ARROW)) {
-    targetX -= moveSpeed;
-  }
-
-  // 限制玩家只能在安全軌道範圍內移動（考量放大後的角色寬度，避免與車頭重疊）
-  let minX = width * 0.08;
-  let maxX = trainBaseX - 75;
-  targetX = constrain(targetX, minX, maxX);
-
-  // 檢查是否碰到尚未收集的橘子
-  for (let i = 0; i < oranges.length; i++) {
-    let o = oranges[i];
-    if (!o.collected && abs(playerX - o.x) < 30) {
-      activeQuestionIndex = i;
-      canMove = false;
-      hintMessage = "請用滑鼠點選正確的成語缺字！";
-      break;
+  if (askers.length === 3) {
+    askers[0].x = width * 0.28;
+    askers[1].x = width * 0.50;
+    askers[2].x = width * 0.72;
+    for (let a of askers) {
+      a.y = trackY - 118;
     }
   }
 }
 
-// ==========================================
-// 9. 繪製成語填字題目視窗
-// ==========================================
-function drawQuestionModal(orangeObj) {
-  let q = orangeObj.question;
-
-  // 半透明黑色遮罩
-  fill(0, 0, 0, 140);
-  noStroke();
-  rect(0, 0, width, height);
-
-  // 題目卡片尺寸
-  let modalW = min(width * 0.88, 560);
-  let modalH = min(height * 0.65, 380);
-  let modalX = width / 2 - modalW / 2;
-  let modalY = height * 0.14;
-
-  // 卡片主體
-  fill(255, 250, 240);
-  stroke(180, 110, 45);
-  strokeWeight(4);
-  rect(modalX, modalY, modalW, modalH, 18);
-
-  // 標題列
-  fill(180, 95, 30);
-  noStroke();
-  textSize(20);
-  textStyle(BOLD);
-  text(`🍊 第 ${orangeObj.index + 1} 顆橘子的考驗（請選出空格中的字）`, width / 2, modalY + 38);
-
-  // 顯示四字成語格子（三個已知字 + 一個空格）
-  let fullChars = [
-    q.prefix[0],
-    q.prefix[1],
-    "？",
-    q.suffix[0]
-  ];
-
-  let boxSize = min(modalW * 0.16, 72);
-  let gap = 14;
-  let totalBoxesW = boxSize * 4 + gap * 3;
-  let startBoxX = width / 2 - totalBoxesW / 2;
-  let boxY = modalY + 75;
-
-  for (let i = 0; i < 4; i++) {
-    let bx = startBoxX + i * (boxSize + gap);
-    if (i === 2) {
-      // 空格特別用橘色框標示
-      fill(255, 235, 205);
-      stroke(230, 110, 20);
-      strokeWeight(3);
-    } else {
-      fill(245, 238, 225);
-      stroke(140, 100, 60);
-      strokeWeight(2);
-    }
-    rect(bx, boxY, boxSize, boxSize, 10);
-
-    fill(i === 2 ? color(230, 90, 10) : color(60, 40, 20));
-    noStroke();
-    textSize(boxSize * 0.55);
-    textStyle(BOLD);
-    text(fullChars[i], bx + boxSize / 2, boxY + boxSize / 2);
-  }
-
-  // 成語釋義提示
-  fill(100, 75, 50);
-  textSize(min(modalW * 0.032, 15));
-  textStyle(NORMAL);
-  text(q.meaning, modalX + 30, boxY + boxSize + 18, modalW - 60, 55);
-
-  // 繪製 4 個選項按鈕 (2x2 排列)
-  optionBtns = [];
-  let optW = (modalW - 90) / 2;
-  let optH = 52;
-  let optStartY = boxY + boxSize + 85;
-
-  for (let i = 0; i < 4; i++) {
-    let col = i % 2;
-    let row = floor(i / 2);
-    let ox = modalX + 35 + col * (optW + 20);
-    let oy = optStartY + row * (optH + 15);
-
-    let btnObj = {
-      x: ox,
-      y: oy,
-      w: optW,
-      h: optH,
-      value: q.options[i]
-    };
-    optionBtns.push(btnObj);
-
-    let hover = isMouseOver(btnObj);
-    fill(hover ? color(240, 140, 50) : color(255, 255, 255));
-    stroke(180, 110, 45);
-    strokeWeight(2.5);
-    rect(ox, oy, optW, optH, 12);
-
-    fill(hover ? 255 : color(80, 45, 20));
-    noStroke();
-    textSize(24);
-    textStyle(BOLD);
-    text(q.options[i], ox + optW / 2, oy + optH / 2);
-  }
-}
-
-// ==========================================
-// 10. 畫面繪製：成功闖關結尾 + 煙火 (WIN)
-// ==========================================
-function drawWinScreen() {
-  // 夜空背景襯托燦爛煙火
-  background(22, 28, 48);
-
-  // 隨機產生煙火
-  if (random(1) < 0.08) {
-    fireworks.push(new Firework());
-  }
-
-  // 更新並繪製所有煙火
-  for (let i = fireworks.length - 1; i >= 0; i--) {
-    fireworks[i].update();
-    fireworks[i].show();
-    if (fireworks[i].done()) {
-      fireworks.splice(i, 1);
-    }
-  }
-
-  // 繪製中央半透明祝福卡片
-  let cardW = min(width * 0.85, 640);
-  let cardH = min(height * 0.68, 440);
-  let cardX = width / 2 - cardW / 2;
-  let cardY = height / 2 - cardH / 2;
-
-  fill(255, 250, 240, 235);
-  stroke(240, 170, 50);
-  strokeWeight(5);
-  rect(cardX, cardY, cardW, cardH, 24);
-
-  // 繪製 4 顆閃耀的橘子徽章
-  for (let i = 0; i < 4; i++) {
-    let ox = width / 2 - 90 + i * 60;
-    drawOrangeIcon(ox, cardY + 65, 20);
-  }
-
-  // 大大的「成功闖關」字樣
-  fill(215, 75, 20);
-  noStroke();
-  textSize(min(width * 0.08, 54));
-  textStyle(BOLD);
-  text("🎉 成功闖關 🎉", width / 2, cardY + cardH * 0.36);
-
-  // 滿分與溫馨結語
-  fill(80, 50, 30);
-  textSize(min(width * 0.036, 22));
-  text("總分：4 / 4 分（滿分過關！）", width / 2, cardY + cardH * 0.52);
-
-  fill(110, 75, 45);
-  textSize(min(width * 0.03, 17));
-  textStyle(NORMAL);
-  text("你成功幫朱自清撿回了所有橘子，\n將父親深沉而溫暖的愛牢牢捧在手心！", width / 2, cardY + cardH * 0.66);
-
-  // 再玩一次按鈕
-  drawRetryButton(cardY + cardH - 75);
-}
-
-// ==========================================
-// 11. 畫面繪製：闖關失敗 + 朱自清哭泣玩偶 (LOSE)
-// ==========================================
-function drawLoseScreen() {
-  // 陰雨灰藍色懷舊背景
-  background(55, 62, 75);
-
-  // 繪製細雨效果
-  stroke(180, 200, 220, 100);
-  strokeWeight(1.5);
-  for (let i = 0; i < 40; i++) {
-    let rx = (frameCount * 3 + i * 97) % width;
-    let ry = (frameCount * 9 + i * 53) % height;
-    line(rx, ry, rx - 4, ry + 15);
-  }
-
-  let cardW = min(width * 0.85, 620);
-  let cardH = min(height * 0.76, 490);
-  let cardX = width / 2 - cardW / 2;
-  let cardY = height / 2 - cardH / 2;
-
-  fill(245, 244, 240);
-  stroke(100, 110, 125);
-  strokeWeight(4);
-  rect(cardX, cardY, cardW, cardH, 24);
-
-  // 標題
-  fill(180, 45, 45);
-  noStroke();
-  textSize(min(width * 0.065, 42));
-  textStyle(BOLD);
-  text("闖關失敗・K.O.", width / 2, cardY + 55);
-
-  // 繪製可愛的「朱自清哭泣玩偶」
-  drawCryingZhuDoll(width / 2, cardY + cardH * 0.44);
-
-  // 失敗提示文字
-  fill(70, 75, 85);
-  textSize(min(width * 0.032, 19));
-  textStyle(BOLD);
-  text(`本次得分：${score} / 4 分`, width / 2, cardY + cardH * 0.67);
-
-  fill(100, 105, 115);
-  textSize(min(width * 0.028, 16));
-  textStyle(NORMAL);
-  text("哎呀！答錯題目被急駛而來的火車撞到了，\n橘子散落一地……別灰心，再挑戰一次吧！", width / 2, cardY + cardH * 0.76);
-
-  // 再玩一次按鈕
-  drawRetryButton(cardY + cardH - 68);
-}
-
-// 繪製共用的「再玩一次」按鈕
-function drawRetryButton(btnY) {
-  let btnW = 210;
-  let btnH = 50;
-  let btnX = width / 2 - btnW / 2;
-  retryBtn = { x: btnX, y: btnY, w: btnW, h: btnH };
-
-  let hover = isMouseOver(retryBtn);
-  fill(hover ? color(230, 100, 30) : color(205, 80, 20));
-  noStroke();
-  rect(btnX, btnY, btnW, btnH, 25);
-
-  fill(255);
-  textSize(21);
-  textStyle(BOLD);
-  text("再玩一次", width / 2, btnY + btnH / 2);
-}
-
-// ==========================================
-// 12. 滑鼠點擊事件處理
-// ==========================================
-function mousePressed() {
-  // 確保瀏覽器音效引擎在第一次點擊時啟動
-  initAudio();
-
-  if (gameState === 'COVER') {
-    if (isMouseOver(startBtn)) {
-      playBellSound(); // 播放清脆提示音
-      gameState = 'RULES';
-    }
-  } else if (gameState === 'RULES') {
-    if (isMouseOver(goBtn)) {
-      playBellSound();
-      initGamePositions();
-      gameState = 'PLAYING';
-    }
-  } else if (gameState === 'PLAYING' && activeQuestionIndex !== -1) {
-    // 檢查玩家點擊了哪一個成語選項
-    let currentOrange = oranges[activeQuestionIndex];
-    for (let i = 0; i < optionBtns.length; i++) {
-      if (isMouseOver(optionBtns[i])) {
-        checkAnswer(optionBtns[i].value, currentOrange);
-        break;
-      }
-    }
-  } else if (gameState === 'WIN' || gameState === 'LOSE') {
-    if (isMouseOver(retryBtn)) {
-      playBellSound();
-      initGamePositions();
-      gameState = 'PLAYING';
-    }
-  }
-}
-
-// 檢查答案是否正確
-function checkAnswer(selectedWord, orangeObj) {
-  if (selectedWord === orangeObj.question.answer) {
-    // 【答對了！】
-    playBellSound(); // 播放答對鈴聲 🔔
-    orangeObj.collected = true;
-    score++;
-    activeQuestionIndex = -1;
-    canMove = true;
-
-    if (score >= 4) {
-      // 4 顆橘子全數收集完成，進入成功闖關畫面！
-      playWinFanfare();
-      gameState = 'WIN';
-    } else {
-      hintMessage = `答對了！獲得 1 分（目前 ${score}/4 分），請按【右鍵 →】前往下一顆橘子！`;
-    }
-  } else {
-    // 【答錯了！】火車整輛衝出撞擊朱自清 + K.O. 音效
-    activeQuestionIndex = -1;
-    canMove = false;
-    shakeAmount = 22; // 觸發強烈畫面震動
-    playCrashAndKOSound(); // 播放撞擊與 K.O. 音效
-    gameState = 'GAMEOVER_CRASH';
-  }
-}
-
-// 輔助函式：判斷滑鼠是否在指定矩形按鈕內
-function isMouseOver(btn) {
-  return (
-    btn &&
-    mouseX >= btn.x &&
-    mouseX <= btn.x + btn.w &&
-    mouseY >= btn.y &&
-    mouseY <= btn.y + btn.h
-  );
-}
-
-// ==========================================
-// 13. 美術繪圖元件（車站、軌道、人物、火車、橘子、玩偶）
-// ==========================================
-
-// 繪製復古火車站背景
-function drawTrainStationBackground() {
-  // 黃昏天空漸層
-  drawSunsetGradient();
-
-  // 遠方山丘與建築剪影
-  fill(175, 135, 105, 150);
-  noStroke();
-  ellipse(width * 0.25, trackY - 40, width * 0.6, 220);
-  ellipse(width * 0.8, trackY - 30, width * 0.5, 180);
-
-  // 車站月台雨棚與屋頂
-  fill(95, 65, 45);
-  rect(0, height * 0.14, width, 28);
-  fill(125, 85, 55);
-  triangle(0, height * 0.14, width * 0.5, height * 0.05, width, height * 0.14);
-
-  // 月台柱子（響應式分布）
-  fill(110, 75, 50);
-  let pillarCount = 4;
-  for (let i = 0; i < pillarCount; i++) {
-    let px = lerp(width * 0.1, width * 0.9, i / (pillarCount - 1));
-    rect(px - 10, height * 0.14 + 28, 20, trackY - (height * 0.14 + 28));
-  }
-
-  // 車站復古掛鐘與「浦口車站」木牌
-  let clockX = width * 0.5;
-  let clockY = height * 0.27;
-  // 牌匾
-  fill(75, 45, 25);
-  stroke(210, 170, 110);
-  strokeWeight(3);
-  rect(clockX - 95, clockY - 68, 190, 36, 6);
-  fill(245, 225, 175);
-  noStroke();
-  textSize(18);
-  textStyle(BOLD);
-  text("浦 口 車 站", clockX, clockY - 50);
-
-  // 圓形時鐘
-  fill(255, 250, 240);
-  stroke(80, 50, 30);
-  strokeWeight(4);
-  ellipse(clockX, clockY + 10, 64, 64);
-  strokeWeight(2.5);
-  line(clockX, clockY + 10, clockX, clockY - 10);
-  line(clockX, clockY + 10, clockX + 14, clockY + 10);
-
-  // 月台地面
-  fill(185, 175, 160);
-  noStroke();
-  rect(0, trackY - 12, width, height - trackY + 12);
-  // 月台黃色警戒線
-  fill(235, 185, 40);
-  rect(0, trackY - 12, width, 6);
-}
-
-// 繪製鐵軌與枕木
-function drawRailwayTrack() {
-  // 碎石路基
-  fill(110, 105, 100);
-  noStroke();
-  rect(0, trackY, width, 26);
-
-  // 枕木
-  fill(80, 52, 32);
-  for (let x = 0; x < width; x += 34) {
-    rect(x, trackY + 4, 20, 14, 2);
-  }
-
-  // 兩條金屬鐵軌
-  stroke(210, 215, 220);
-  strokeWeight(4);
-  line(0, trackY + 5, width, trackY + 5);
-  stroke(160, 165, 170);
-  line(0, trackY + 14, width, trackY + 14);
-}
-
-// 繪製朱自清（玩家角色：戴圓眼鏡、穿深色長衫與圍巾，已放大顯示）
-function drawZhuZiqing(x, y, isFlying) {
-  push();
-  translate(x, y);
-  scale(playerScale); // 套用角色放大倍率
-
-  if (isFlying) {
-    rotate(frameCount * 0.3); // 被撞飛時旋轉
-  } else if (keyIsDown(LEFT_ARROW) || keyIsDown(RIGHT_ARROW)) {
-    // 走路時輕微上下晃動
-    translate(0, sin(frameCount * 0.35) * 3);
-  }
-
-  // 雙腳與鞋子（方便看清角色站在鐵軌上）
-  fill(35, 35, 40);
-  noStroke();
-  ellipse(-7, 25, 11, 7);
-  ellipse(7, 25, 11, 7);
-
-  // 身體：民國時期深藍色棉袍長衫
-  fill(45, 65, 95);
-  noStroke();
-  rect(-14, -22, 28, 46, 8);
-
-  // 圍巾（棕色）
-  fill(150, 95, 50);
-  rect(-15, -24, 30, 9, 4);
-  rect(4, -20, 8, 22, 3);
-
-  // 頭部
-  fill(252, 224, 195);
-  ellipse(0, -36, 26, 28);
-
-  // 頭髮（中分復古髮型）
-  fill(35, 30, 30);
-  arc(0, -39, 27, 24, PI, TWO_PI);
-
-  // 圓框眼鏡（朱自清經典特徵）
-  noFill();
-  stroke(40);
-  strokeWeight(1.8);
-  ellipse(-5, -36, 8, 8);
-  ellipse(5, -36, 8, 8);
-  line(-1, -36, 1, -36);
-
-  // 角色名牌提示
-  fill(255, 245, 220);
-  stroke(120, 70, 30);
-  strokeWeight(1.5);
-  rect(-26, -68, 52, 18, 6);
-  fill(90, 45, 15);
-  noStroke();
-  textSize(11);
-  textStyle(BOLD);
-  text("朱自清", 0, -59);
-
-  pop();
-}
-
-// 繪製蒸汽火車（平時在右側僅露出車頭，撞擊時整輛車衝出）
-function drawTrain(x, y) {
-  push();
-  translate(x, y - 55);
-
-  // 1. 火車車頭主體（黑色與深紅配色）
-  fill(40, 42, 48);
-  noStroke();
-  rect(0, 0, 140, 55, 12, 0, 0, 4);
-
-  // 紅色保險桿與車頭燈
-  fill(190, 45, 40);
-  rect(-8, 42, 148, 13, 4);
-  fill(255, 235, 120);
-  ellipse(2, 22, 14, 18); // 發光車頭燈
-
-  // 煙囪與冒出的白煙
-  fill(30, 32, 36);
-  rect(22, -22, 18, 22);
-  fill(255, 255, 255, 160);
-  let smokeOffset = (frameCount * 0.8) % 25;
-  ellipse(31 + smokeOffset * 0.5, -30 - smokeOffset, 18, 14);
-
-  // 2. 後方連接的多節車廂（平時在螢幕右側外面，只有撞擊衝出時才會整輛出現！）
-  for (let c = 1; c <= 3; c++) {
-    let cx = c * 155;
-    // 車廂連接器
-    fill(20);
-    rect(cx - 15, 38, 15, 8);
-    // 復古綠色車廂
-    fill(45, 85, 65);
-    rect(cx, -5, 145, 60, 6);
-    // 車廂黃線與車窗
-    fill(230, 190, 70);
-    rect(cx, 28, 145, 5);
-    fill(220, 235, 245);
-    for (let w = 0; w < 3; w++) {
-      rect(cx + 18 + w * 42, 6, 28, 16, 3);
-    }
-  }
-
-  // 繪製火車車輪
-  fill(25);
-  stroke(150);
-  strokeWeight(2);
-  for (let wx = 20; wx < 580; wx += 45) {
-    ellipse(wx, 56, 18, 18);
-  }
-
-  pop();
-}
-
-// 繪製可愛的朱自清哭泣玩偶（失敗結尾畫面專用）
-function drawCryingZhuDoll(x, y) {
-  push();
-  translate(x, y);
-
-  // 玩偶縫線陰影
-  fill(0, 0, 0, 25);
-  noStroke();
-  ellipse(0, 62, 95, 20);
-
-  // 玩偶圓滾滾的長衫身體
-  fill(55, 80, 115);
-  stroke(35, 50, 75);
-  strokeWeight(3);
-  rect(-34, 5, 68, 55, 25);
-
-  // 玩偶手腳（Q版短手短腳）
-  fill(252, 224, 195);
-  ellipse(-38, 28, 20, 16);
-  ellipse(38, 28, 20, 16);
-  fill(40, 40, 45);
-  ellipse(-18, 60, 22, 14);
-  ellipse(18, 60, 22, 14);
-
-  // 棕色小圍巾
-  fill(165, 105, 55);
-  noStroke();
-  rect(-32, 2, 64, 14, 7);
-  rect(10, 10, 14, 26, 5);
-
-  // 玩偶大頭
-  fill(252, 224, 195);
-  stroke(180, 140, 110);
-  strokeWeight(2.5);
-  ellipse(0, -32, 76, 70);
-
-  // 玩偶頭髮與呆毛
-  fill(40, 35, 35);
-  noStroke();
-  arc(0, -38, 78, 62, PI, TWO_PI);
-
-  // 委屈八字眉
-  stroke(40);
-  strokeWeight(3);
-  line(-22, -45, -10, -40);
-  line(22, -45, 10, -40);
-
-  // 圓框眼鏡
-  noFill();
-  stroke(50);
-  strokeWeight(2.5);
-  ellipse(-15, -32, 20, 20);
-  ellipse(15, -32, 20, 20);
-  line(-5, -32, 5, -32);
-
-  // 哭泣的眼睛與動畫淚水（瀑布淚）
-  stroke(40);
-  strokeWeight(2.5);
-  line(-20, -32, -10, -32); // 緊閉的哭泣眼
-  line(10, -32, 20, -32);
-
-  // 動態流動的藍色淚水
-  fill(100, 190, 255, 200);
-  noStroke();
-  let tearLen = 18 + sin(frameCount * 0.2) * 5;
-  rect(-19, -28, 8, tearLen, 4);
-  rect(11, -28, 8, tearLen, 4);
-  // 飛濺的小淚珠
-  let dropY = (frameCount * 2) % 25;
-  ellipse(-24, -15 + dropY, 6, 6);
-  ellipse(24, -15 + dropY, 6, 6);
-
-  // 委屈嘟起的小嘴巴
-  noFill();
-  stroke(160, 70, 70);
-  strokeWeight(2.5);
-  arc(0, -14, 14, 10, PI, TWO_PI);
-
-  pop();
-}
-
-// 繪製橘子圖示（含綠葉與光澤）
-function drawOrangeIcon(x, y, r) {
-  push();
-  translate(x, y);
-  // 橘子本體
-  fill(245, 130, 20);
-  stroke(195, 85, 10);
-  strokeWeight(2);
-  ellipse(0, 0, r * 2, r * 1.85);
-
-  // 橘子光澤
-  fill(255, 190, 90, 180);
-  noStroke();
-  ellipse(-r * 0.35, -r * 0.35, r * 0.55, r * 0.35);
-
-  // 綠葉與蒂頭
-  fill(50, 150, 60);
-  ellipse(r * 0.25, -r * 0.95, r * 0.7, r * 0.35);
-  stroke(80, 50, 20);
-  strokeWeight(2.5);
-  line(0, -r * 0.85, 0, -r * 1.15);
-  pop();
-}
-
-// 繪製黃昏懷舊天空漸層
-function drawSunsetGradient() {
-  let topColor = color(235, 175, 115);
-  let bottomColor = color(252, 232, 195);
-  for (let y = 0; y < height; y += 4) {
-    let inter = map(y, 0, height, 0, 1);
-    let c = lerpColor(topColor, bottomColor, inter);
-    fill(c);
-    noStroke();
-    rect(0, y, width, 4);
-  }
-}
-
-// 繪製飄落秋葉
-function drawFallingLeaves() {
-  noStroke();
-  for (let leaf of fallLeaves) {
-    leaf.y += leaf.speedY;
-    leaf.x += leaf.speedX + sin(frameCount * 0.03 + leaf.angle) * 0.5;
-    if (leaf.y > height) {
-      leaf.y = -10;
-      leaf.x = random(width);
-    }
-    fill(210, 110, 40, 140);
-    ellipse(leaf.x, leaf.y, leaf.size, leaf.size * 0.6);
-  }
-}
-
-// 繪製遊戲上方資訊欄 (HUD)
-function drawHUD() {
-  // 分數板
-  fill(60, 35, 20, 210);
-  noStroke();
-  rect(20, 20, 195, 48, 12);
-
-  fill(255, 220, 100);
-  textAlign(LEFT, CENTER);
-  textSize(20);
-  textStyle(BOLD);
-  text(`🍊 得分：${score} / 4 分`, 36, 44);
-
-  // 操作提示條
-  textAlign(CENTER, CENTER);
-  let hintW = min(width * 0.65, 520);
-  fill(255, 250, 238, 230);
-  stroke(160, 100, 45);
-  strokeWeight(2);
-  rect(width / 2 - hintW / 2, 20, hintW, 44, 12);
-
-  fill(90, 50, 20);
-  noStroke();
-  textSize(min(width * 0.028, 16));
-  text(hintMessage, width / 2, 42);
-}
-
-// ==========================================
-// 14. 煙火粒子系統類別（成功闖關專用）
-// ==========================================
-class Firework {
-  constructor() {
-    this.hu = color(random(150, 255), random(100, 255), random(80, 255));
-    this.firework = new Particle(random(width * 0.15, width * 0.85), height, this.hu, true);
-    this.exploded = false;
-    this.particles = [];
-  }
-
-  done() {
-    return this.exploded && this.particles.length === 0;
-  }
-
-  update() {
-    if (!this.exploded) {
-      this.firework.applyForce(createVector(0, 0.18));
-      this.firework.update();
-      if (this.firework.vel.y >= 0) {
-        this.exploded = true;
-        this.explode();
-      }
-    }
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      this.particles[i].applyForce(createVector(0, 0.12));
-      this.particles[i].update();
-      if (this.particles[i].done()) {
-        this.particles.splice(i, 1);
-      }
-    }
-  }
-
-  explode() {
-    for (let i = 0; i < 65; i++) {
-      let p = new Particle(this.firework.pos.x, this.firework.pos.y, this.hu, false);
-      this.particles.push(p);
-    }
-  }
-
-  show() {
-    if (!this.exploded) {
-      this.firework.show();
-    }
-    for (let p of this.particles) {
-      p.show();
-    }
-  }
-}
-
-class Particle {
-  constructor(x, y, hu, firework) {
-    this.pos = createVector(x, y);
-    this.firework = firework;
-    this.lifespan = 255;
-    this.hu = hu;
-    if (this.firework) {
-      this.vel = createVector(0, random(-13, -9));
-    } else {
-      this.vel = p5.Vector.random2D();
-      this.vel.mult(random(2, 8));
-    }
-    this.acc = createVector(0, 0);
-  }
-
-  applyForce(force) {
-    this.acc.add(force);
-  }
-
-  update() {
-    if (!this.firework) {
-      this.vel.mult(0.93);
-      this.lifespan -= 5;
-    }
-    this.vel.add(this.acc);
-    this.pos.add(this.vel);
-    this.acc.mult(0);
-  }
-
-  done() {
-    return this.lifespan < 0;
-  }
-
-  show() {
-    strokeWeight(this.firework ? 5 : 3.5);
-    stroke(red(this.hu), green(this.hu), blue(this.hu), this.lifespan);
-    point(this.pos.x, this.pos.y);
-  }
-}
-
-// ==========================================
-// 15. 內建 Web Audio API 音效合成器（免外掛音檔）
-// ==========================================
+// -------------------- Web Audio 合成音效系統 --------------------
 function initAudio() {
   if (!audioCtx) {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1215,93 +226,989 @@ function initAudio() {
   }
 }
 
-// 🔔 答對鈴聲（清脆雙音鈴響）
-function playBellSound() {
+// 播放答對鈴聲 🔔
+function playCorrectSound() {
   initAudio();
-  const now = audioCtx.currentTime;
-
-  // 第一聲清脆高音 (B5)
-  const osc1 = audioCtx.createOscillator();
-  const gain1 = audioCtx.createGain();
-  osc1.type = 'sine';
-  osc1.frequency.setValueAtTime(987.77, now);
-  gain1.gain.setValueAtTime(0.3, now);
-  gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-  osc1.connect(gain1);
-  gain1.connect(audioCtx.destination);
-  osc1.start(now);
-  osc1.stop(now + 0.45);
-
-  // 第二聲更高音 (E6)
-  const osc2 = audioCtx.createOscillator();
-  const gain2 = audioCtx.createGain();
-  osc2.type = 'sine';
-  osc2.frequency.setValueAtTime(1318.51, now + 0.12);
-  gain2.gain.setValueAtTime(0.3, now + 0.12);
-  gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
-  osc2.connect(gain2);
-  gain2.connect(audioCtx.destination);
-  osc2.start(now + 0.12);
-  osc2.stop(now + 0.7);
+  let now = audioCtx.currentTime;
+  let notes = [880, 1174.66, 1567.98];
+  notes.forEach((freq, idx) => {
+    let osc = audioCtx.createOscillator();
+    let gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+    gain.gain.setValueAtTime(0.001, now + idx * 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.2, now + idx * 0.08 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.6);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now + idx * 0.08);
+    osc.stop(now + idx * 0.08 + 0.65);
+  });
 }
 
-// 💥 火車撞擊與 K.O. 音效（鳴笛 + 低頻撞擊 + 語音合成「K.O.」）
-function playCrashAndKOSound() {
+// 播放 K.O. 音效
+function playKOSound() {
   initAudio();
-  const now = audioCtx.currentTime;
+  let now = audioCtx.currentTime;
 
-  // 1. 火車低頻衝撞轟鳴聲
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
+  let osc = audioCtx.createOscillator();
+  let gain = audioCtx.createGain();
   osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(160, now);
-  osc.frequency.exponentialRampToValueAtTime(35, now + 0.65);
-
-  gain.gain.setValueAtTime(0.45, now);
-  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.65);
-
+  osc.frequency.setValueAtTime(140, now);
+  osc.frequency.exponentialRampToValueAtTime(30, now + 0.6);
+  gain.gain.setValueAtTime(0.4, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
   osc.connect(gain);
   gain.connect(audioCtx.destination);
   osc.start(now);
-  osc.stop(now + 0.65);
+  osc.stop(now + 0.72);
 
-  // 2. K.O. 街機格鬥雙重打擊音 + 語音朗讀 "K.O."
-  const koOsc = audioCtx.createOscillator();
-  const koGain = audioCtx.createGain();
-  koOsc.type = 'square';
-  koOsc.frequency.setValueAtTime(220, now + 0.25);
-  koOsc.frequency.setValueAtTime(110, now + 0.45);
-  koGain.gain.setValueAtTime(0.3, now + 0.25);
-  koGain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
-  koOsc.connect(koGain);
-  koGain.connect(audioCtx.destination);
-  koOsc.start(now + 0.25);
-  koOsc.stop(now + 0.8);
+  let koNotes = [520, 260];
+  koNotes.forEach((freq, i) => {
+    let o = audioCtx.createOscillator();
+    let g = audioCtx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(freq, now + 0.1 + i * 0.18);
+    g.gain.setValueAtTime(0.18, now + 0.1 + i * 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45 + i * 0.18);
+    o.connect(g);
+    g.connect(audioCtx.destination);
+    o.start(now + 0.1 + i * 0.18);
+    o.stop(now + 0.5 + i * 0.18);
+  });
+}
 
-  // 使用瀏覽器內建語音清晰喊出 "K.O."
-  if ('speechSynthesis' in window) {
-    let utter = new SpeechSynthesisUtterance("K O");
-    utter.rate = 0.9;
-    utter.pitch = 0.7;
-    window.speechSynthesis.speak(utter);
+// -------------------- p5.js 主繪圖迴圈 --------------------
+function draw() {
+  push();
+  if (screenShake > 0) {
+    translate(random(-screenShake, screenShake), random(-screenShake, screenShake));
+    screenShake *= 0.9;
+    if (screenShake < 0.5) screenShake = 0;
+  }
+
+  if (gameState === 'COVER') {
+    drawCoverScreen();
+  } else if (gameState === 'RULES') {
+    drawRulesScreen();
+  } else if (gameState === 'PLAYING' || gameState === 'TRAIN_ATTACK') {
+    drawStationBackground();
+    drawAskers();
+    drawOranges();
+    drawPlayer();
+    drawTrain();
+    drawHUD();
+
+    if (gameState === 'PLAYING') {
+      handlePlayerMovement();
+      checkOrangeTrigger();
+    } else if (gameState === 'TRAIN_ATTACK') {
+      updateTrainAttack();
+    }
+
+    if (isQuestionOpen) {
+      drawQuestionModal();
+    }
+
+    if (feedbackTimer > 0) {
+      feedbackTimer--;
+      fill(255, 245, 200, map(feedbackTimer, 0, 60, 0, 255));
+      stroke(120, 60, 10);
+      strokeWeight(4);
+      textSize(34);
+      text(feedbackText, width / 2, height * 0.35);
+      noStroke();
+    }
+  } else if (gameState === 'WIN') {
+    drawWinScreen();
+  } else if (gameState === 'LOSE') {
+    drawLoseScreen();
+  }
+
+  pop();
+}
+
+// -------------------- 1. 封面畫面 --------------------
+function drawCoverScreen() {
+  setGradient(0, 0, width, height, color('#2C3E50'), color('#C97A40'));
+  drawLeaves();
+
+  noStroke();
+  fill(30, 22, 18, 120);
+  rect(0, height * 0.72, width, height * 0.28);
+
+  fill(255, 248, 232, 230);
+  stroke('#8C4A1F');
+  strokeWeight(4);
+  rectMode(CENTER);
+  rect(width / 2, height * 0.42, min(width * 0.85, 680), 270, 24);
+  rectMode(CORNER);
+
+  drawOrangeIcon(width / 2 - 220, height * 0.33, 28);
+  drawOrangeIcon(width / 2 + 220, height * 0.33, 28);
+
+  noStroke();
+  fill('#5C2C10');
+  textSize(min(width * 0.055, 48));
+  textStyle(BOLD);
+  text('朱自清《背影》', width / 2, height * 0.34);
+
+  fill('#A84B18');
+  textSize(min(width * 0.036, 30));
+  text('月台上的橘子 ‧ 國文填字闖關', width / 2, height * 0.43);
+
+  fill('#5A4634');
+  textSize(18);
+  textStyle(NORMAL);
+  text('「我買幾個橘子去。你就在此地，不要走動。」', width / 2, height * 0.51);
+
+  startBtn.x = width / 2;
+  startBtn.y = height * 0.74;
+  drawButton(startBtn, '開始遊戲', '#D96B27', '#FFFFFF');
+}
+
+// -------------------- 2. 遊戲規則畫面 --------------------
+function drawRulesScreen() {
+  setGradient(0, 0, width, height, color('#3B2F2F'), color('#8F5A38'));
+  drawLeaves();
+
+  let boxW = min(width * 0.86, 720);
+  let boxH = min(height * 0.74, 480);
+
+  fill(255, 250, 240, 242);
+  stroke('#8C4A1F');
+  strokeWeight(4);
+  rectMode(CENTER);
+  rect(width / 2, height * 0.46, boxW, boxH, 22);
+  rectMode(CORNER);
+
+  noStroke();
+  fill('#5C2C10');
+  textSize(32);
+  textStyle(BOLD);
+  text('遊戲規則說明', width / 2, height * 0.46 - boxH * 0.36);
+
+  textAlign(LEFT, CENTER);
+  textSize(19);
+  textStyle(NORMAL);
+  fill('#3E2C1E');
+  let lx = width / 2 - boxW * 0.4;
+  let startY = height * 0.46 - boxH * 0.2;
+  let stepY = 46;
+
+  text('1. 你將化身「朱自清」，走在充滿回憶的火車站鐵軌上。', lx, startY);
+  text('2. 軌道上有 4 顆橘子，每撿到一顆會觸發提問者（共3位）出題。', lx, startY + stepY);
+  text('3. 題目為四字詞語填字，從 4 個選項中選出正確答案（答對得 1 分）。', lx, startY + stepY * 2);
+  text('4. 不確定時，可點擊「呼叫提示者」獲得線索說明！', lx, startY + stepY * 3);
+  text('5. 答對後可用鍵盤「← / →」左右鍵移動到下一顆橘子。', lx, startY + stepY * 4);
+  text('6. 警告：只要答錯任何一題，右側火車就會衝出撞擊（K.O.）！', lx, startY + stepY * 5);
+
+  textAlign(CENTER, CENTER);
+
+  rulesStartBtn.x = width / 2;
+  rulesStartBtn.y = height * 0.85;
+  drawButton(rulesStartBtn, '進入月台闖關', '#C85A17', '#FFFFFF');
+}
+
+// -------------------- 3. 火車站背景與軌道 --------------------
+function drawStationBackground() {
+  let trackY = height * 0.72;
+
+  setGradient(0, 0, width, trackY, color('#455A64'), color('#D8A47F'));
+
+  fill('#5C4B3B');
+  noStroke();
+  rect(0, trackY - 210, width, 210);
+
+  for (let x = 80; x < width; x += 220) {
+    fill('#3E3024');
+    rect(x, trackY - 210, 26, 210);
+    fill('#FFD97D');
+    ellipse(x + 13, trackY - 175, 22, 16);
+    fill(255, 217, 125, 45);
+    ellipse(x + 13, trackY - 175, 70, 50);
+  }
+
+  fill('#F5E6C8');
+  stroke('#4A321F');
+  strokeWeight(3);
+  rect(width * 0.42, trackY - 255, 160, 42, 6);
+  noStroke();
+  fill('#3E2614');
+  textSize(18);
+  textStyle(BOLD);
+  text('浦 口 車 站', width * 0.42 + 80, trackY - 234);
+
+  fill('#4A3F35');
+  rect(0, trackY - 60, width, 60);
+  fill('#E2B447');
+  rect(0, trackY - 6, width, 6);
+
+  fill('#3A322C');
+  rect(0, trackY, width, height - trackY);
+  fill('#59402C');
+  for (let x = 0; x < width; x += 38) {
+    rect(x, trackY + 6, 18, 22, 2);
+  }
+  fill('#B0BEC5');
+  rect(0, trackY + 2, width, 7);
+  rect(0, trackY + 24, width, 7);
+}
+
+// -------------------- 繪製 3 位提問者（修正頭身接縫 + 暖色插畫細節） --------------------
+function drawAskers() {
+  for (let a of askers) {
+    push();
+    translate(a.x, a.y);
+
+    drawCharacterTag(0, -96, a.name, 134);
+
+    // 1. 脖子（先畫在身體與頭部之間，確保不會斷開）
+    stroke('#2B2018');
+    strokeWeight(2.4);
+    fill('#F6D5B0');
+    rect(-8, -26, 16, 14, 4);
+
+    // 2. 身體與服飾
+    fill(a.color);
+    rect(-22, -16, 44, 62, 12);
+
+    // 領口/圍巾或襯衫細節（包住脖子交界）
+    fill(a.accent);
+    rect(-16, -20, 32, 11, 5);
+
+    if (a.role === 'stationmaster') {
+      fill('#E2B447');
+      rect(-26, -12, 10, 6, 2);
+      rect(16, -12, 10, 6, 2);
+      noFill();
+      stroke('#F7E7B4');
+      strokeWeight(1.8);
+      arc(0, -2, 18, 16, 0, PI);
+    } else if (a.role === 'teaGuest') {
+      fill('#B87A4B');
+      stroke('#2B2018');
+      strokeWeight(2);
+      ellipse(-22, 14, 18, 16);
+      rect(-26, 4, 8, 5, 2);
+    } else if (a.role === 'newsboy') {
+      fill('#F5EBD6');
+      stroke('#2B2018');
+      strokeWeight(2);
+      rect(14, 4, 18, 24, 3);
+      line(17, 10, 29, 10);
+      line(17, 16, 27, 16);
+    }
+
+    // 雙腳
+    fill('#251D18');
+    stroke('#2B2018');
+    strokeWeight(2);
+    rect(-18, 46, 14, 12, 3);
+    rect(4, 46, 14, 12, 3);
+
+    // 3. 頭部
+    fill('#F6D5B0');
+    stroke('#2B2018');
+    strokeWeight(2.5);
+    ellipse(0, -44, 38, 38);
+
+    // 五官與腮紅
+    fill('#2B2018');
+    noStroke();
+    ellipse(-8, -45, 4.5, 4.5);
+    ellipse(8, -45, 4.5, 4.5);
+    fill(224, 122, 95, 115);
+    ellipse(-13, -39, 8, 5);
+    ellipse(13, -39, 8, 5);
+    noFill();
+    stroke('#6E3B2B');
+    strokeWeight(2.2);
+    arc(0, -36, 12, 7, 0, PI);
+
+    // 4. 帽子
+    stroke('#2B2018');
+    strokeWeight(2.5);
+    fill(a.hatColor);
+    if (a.role === 'stationmaster') {
+      arc(0, -60, 44, 26, PI, 0);
+      rect(-24, -62, 48, 6, 2);
+      fill('#E2B447');
+      ellipse(0, -66, 10, 8);
+    } else if (a.role === 'teaGuest') {
+      arc(0, -58, 40, 24, PI, 0);
+      rect(-20, -59, 40, 5, 2);
+    } else {
+      arc(0, -59, 42, 24, PI, 0);
+      rect(-14, -61, 36, 5, 2);
+    }
+
+    pop();
   }
 }
 
-// 🎉 過關慶祝勝利旋律
-function playWinFanfare() {
+// -------------------- 繪製 4 顆軌道上的橘子 🍊 --------------------
+function drawOranges() {
+  for (let i = 0; i < oranges.length; i++) {
+    let o = oranges[i];
+    if (o.collected) continue;
+
+    let bobY = sin(frameCount * 0.06 + o.bobOffset) * 5;
+    if (i === currentTarget) {
+      fill(255, 210, 80, 70 + sin(frameCount * 0.1) * 30);
+      noStroke();
+      ellipse(o.x, o.y + bobY, 56, 56);
+    }
+    drawOrangeIcon(o.x, o.y + bobY, 20);
+  }
+}
+
+function drawOrangeIcon(x, y, r) {
+  push();
+  translate(x, y);
+  noStroke();
+  fill('#F27F1B');
+  ellipse(0, 0, r * 2, r * 1.85);
+  fill('#FFA64D');
+  ellipse(-r * 0.3, -r * 0.3, r * 0.55, r * 0.45);
+  fill('#4C9A2A');
+  ellipse(r * 0.25, -r * 0.9, r * 0.7, r * 0.35);
+  stroke('#5C3A21');
+  strokeWeight(2);
+  line(0, -r * 0.85, 0, -r * 1.15);
+  pop();
+}
+
+// -------------------- 4. 玩家角色（朱自清，修正頭身接縫） --------------------
+function drawPlayer() {
+  push();
+  translate(player.x, player.y);
+  scale(player.facing, 1);
+
+  let legSwing = sin(player.walkCycle) * 10;
+
+  // 雙腳
+  stroke('#2B2018');
+  strokeWeight(7);
+  line(-8, 22, -8 + legSwing, 44);
+  line(8, 22, 8 - legSwing, 44);
+
+  // 脖子
+  stroke('#2B2018');
+  strokeWeight(2.4);
+  fill('#F6D5B0');
+  rect(-8, -26, 16, 14, 4);
+
+  // 長袍
+  fill('#4A607A');
+  rect(-20, -16, 40, 46, 11);
+
+  // 圍巾（蓋住頭身交界）
+  fill('#D96B27');
+  rect(-19, -22, 38, 13, 6);
+  rect(4, -11, 9, 24, 4);
+
+  // 頭部
+  fill('#F6D5B0');
+  ellipse(0, -40, 38, 38);
+
+  // 頭髮
+  fill('#2C221E');
+  arc(0, -46, 40, 30, PI, 0);
+
+  // 腮紅
+  noStroke();
+  fill(224, 122, 95, 105);
+  ellipse(-12, -35, 7, 5);
+  ellipse(12, -35, 7, 5);
+
+  // 圓框眼鏡與微笑
+  stroke('#2B2018');
+  strokeWeight(2.2);
+  noFill();
+  ellipse(-7, -39, 10, 10);
+  ellipse(8, -39, 10, 10);
+  line(-2, -39, 3, -39);
+  arc(0.5, -31, 9, 5, 0, PI);
+
+  scale(player.facing, 1);
+  drawCharacterTag(0, -76, '朱自清', 74);
+
+  pop();
+}
+
+function handlePlayerMovement() {
+  if (!player.canMove || isQuestionOpen) return;
+
+  let moving = false;
+  if (keyIsDown(RIGHT_ARROW)) {
+    player.x += player.speed;
+    player.facing = 1;
+    moving = true;
+  }
+  if (keyIsDown(LEFT_ARROW)) {
+    player.x -= player.speed;
+    player.facing = -1;
+    moving = true;
+  }
+
+  player.x = constrain(player.x, 45, train.baseX - 50);
+
+  if (moving) {
+    player.walkCycle += 0.25;
+  } else {
+    player.walkCycle = 0;
+  }
+}
+
+function checkOrangeTrigger() {
+  if (isQuestionOpen || currentTarget >= oranges.length) return;
+  let o = oranges[currentTarget];
+  if (!o.collected && abs(player.x - o.x) < 42) {
+    isQuestionOpen = true;
+    player.canMove = false;
+    showHint = false;
+    currentQuestion = o.question;
+    currentAsker = askers[o.askerId];
+
+    // 讓父親從對話框左側邊緣滑出（隨視窗寬度自適應）
+    hintPresenterTargetX = max(95, width / 2 - min(width * 0.44, 310) - 95);
+    hintPresenterX = hintPresenterTargetX - 110;
+    hintPresenterY = height * 0.45 + 65;
+    hintPresenterAlpha = 0;
+  }
+}
+
+// -------------------- 5. 火車與衝撞動畫 --------------------
+function drawTrain() {
+  let trackY = height * 0.72;
+
+  if (frameCount % 6 === 0) {
+    smokeParticles.push({
+      x: train.x + 28,
+      y: trackY - 122,
+      r: random(10, 18),
+      alpha: 200
+    });
+  }
+  for (let i = smokeParticles.length - 1; i >= 0; i--) {
+    let p = smokeParticles[i];
+    p.y -= 1.6;
+    p.x += random(-0.5, 1.5);
+    p.r += 0.5;
+    p.alpha -= 3.5;
+    noStroke();
+    fill(235, 235, 235, p.alpha);
+    ellipse(p.x, p.y, p.r * 2);
+    if (p.alpha <= 0) smokeParticles.splice(i, 1);
+  }
+
+  push();
+  translate(train.x, trackY);
+
+  for (let c = 1; c <= 4; c++) {
+    let cx = 135 + (c - 1) * 165;
+    fill('#3B4B59');
+    stroke('#222');
+    strokeWeight(2);
+    rect(cx, -92, 155, 76, 6);
+    fill('#FFD97D');
+    noStroke();
+    for (let wx = cx + 18; wx < cx + 135; wx += 40) {
+      rect(wx, -72, 26, 26, 4);
+    }
+    drawTrainWheel(cx + 32, -8, 16);
+    drawTrainWheel(cx + 122, -8, 16);
+  }
+
+  fill('#262B30');
+  stroke('#111');
+  strokeWeight(2);
+  rect(0, -82, 130, 68, 8);
+  fill('#B83A2D');
+  rect(0, -24, 136, 14, 3);
+  fill('#1D2124');
+  rect(18, -124, 24, 42, 4);
+  fill('#3C434A');
+  rect(75, -118, 55, 36, 4);
+  fill('#FFD97D');
+  noStroke();
+  ellipse(0, -56, 12, 24);
+
+  drawTrainWheel(28, -6, 16);
+  drawTrainWheel(68, -6, 16);
+  drawTrainWheel(108, -6, 18);
+
+  pop();
+}
+
+function drawTrainWheel(x, y, r) {
+  push();
+  translate(x, y);
+  rotate(train.wheelAngle);
+  fill('#444');
+  stroke('#B83A2D');
+  strokeWeight(3);
+  ellipse(0, 0, r * 2);
+  line(-r, 0, r, 0);
+  line(0, -r, 0, r);
+  pop();
+}
+
+function updateTrainAttack() {
+  train.speed += 1.6;
+  train.x -= train.speed;
+  train.wheelAngle -= train.speed * 0.08;
+
+  if (train.x <= player.x + 22) {
+    screenShake = 26;
+    playKOSound();
+    gameState = 'LOSE';
+  }
+}
+
+// -------------------- 6. 答題視窗與提示者介面 --------------------
+function drawQuestionModal() {
+  fill(0, 0, 0, 145);
+  noStroke();
+  rect(0, 0, width, height);
+
+  let mw = min(width * 0.88, 620);
+  let mh = 360;
+  let mx = width / 2;
+  let my = height * 0.45;
+
+  // 跑出來的提示者（父親）
+  if (showHint) {
+    hintPresenterTargetX = max(95, mx - mw / 2 - 95);
+    hintPresenterX = lerp(hintPresenterX, hintPresenterTargetX, 0.14);
+    hintPresenterAlpha = lerp(hintPresenterAlpha, 255, 0.16);
+
+    push();
+    translate(hintPresenterX, hintPresenterY);
+    drawingContext.globalAlpha = hintPresenterAlpha / 255;
+
+    drawCharacterTag(0, -116, '提示者：父親', 106);
+
+    // 脖子與大衣（接縫完整）
+    stroke('#2B2018');
+    strokeWeight(2.5);
+    fill('#F6D5B0');
+    rect(-10, -40, 20, 18, 5);
+    fill('#5A3D28');
+    rect(-28, -26, 56, 86, 12);
+
+    // 圍巾與流蘇
+    fill('#D97228');
+    rect(-25, -34, 50, 15, 5);
+    rect(-18, -19, 12, 38, 4);
+    line(-16, 19, -16, 26);
+    line(-12, 19, -12, 26);
+    line(-8, 19, -8, 26);
+
+    // 橘子包袱與背帶
+    noFill();
+    stroke('#E8D3B0');
+    strokeWeight(5);
+    line(-24, -24, 18, 22);
+    stroke('#2B2018');
+    strokeWeight(2);
+    fill('#E68A38');
+    ellipse(-24, 20, 30, 22);
+    noStroke();
+    fill('#4C9A2A');
+    ellipse(-24, 10, 11, 6);
+
+    // 馬燈
+    stroke('#FFD54F');
+    strokeWeight(2);
+    line(28, -14, 38, -14);
+    fill('#4E342E');
+    stroke('#2B2018');
+    rect(31, -12, 14, 18, 3);
+    noStroke();
+    fill('#FFB300');
+    ellipse(38, -3, 14, 14);
+    fill(255, 213, 79, 75 + sin(frameCount * 0.1) * 28);
+    ellipse(38, -3, 36, 36);
+
+    // 頭部與眼鏡
+    fill('#F6D5B0');
+    stroke('#2B2018');
+    strokeWeight(2.5);
+    ellipse(0, -60, 44, 44);
+
+    stroke('#3E2714');
+    strokeWeight(2.2);
+    noFill();
+    ellipse(-9, -60, 12, 12);
+    ellipse(9, -60, 12, 12);
+    line(-3, -60, 3, -60);
+    noStroke();
+    fill('#3E2714');
+    ellipse(-9, -60, 3, 3);
+    ellipse(9, -60, 3, 3);
+    noFill();
+    stroke('#8D4A3A');
+    strokeWeight(2.5);
+    arc(0, -46, 14, 8, 0, PI);
+
+    // 呢帽
+    stroke('#2B2018');
+    strokeWeight(2.4);
+    fill('#6E4C35');
+    arc(0, -76, 46, 28, PI, 0);
+    rect(-32, -77, 64, 7, 3);
+
+    // 雙腳
+    fill('#251D18');
+    rect(-22, 60, 17, 14, 4);
+    rect(5, 60, 17, 14, 4);
+
+    drawingContext.globalAlpha = 1.0;
+    pop();
+  }
+
+  // 答題視窗底板
+  fill('#FFF8EB');
+  stroke('#8C4A1F');
+  strokeWeight(4);
+  rectMode(CENTER);
+  rect(mx, my, mw, mh, 20);
+  rectMode(CORNER);
+
+  noStroke();
+  fill(currentAsker.color);
+  textSize(20);
+  textStyle(BOLD);
+  text(currentAsker.name + ' 提出問題：', mx, my - 135);
+
+  fill('#3E2614');
+  textSize(46);
+  text(currentQuestion.word, mx, my - 72);
+
+  optionButtons = [];
+  let btnW = mw * 0.38;
+  let btnH = 56;
+  let startY = my + 2;
+  for (let i = 0; i < 4; i++) {
+    let col = i % 2;
+    let row = floor(i / 2);
+    let bx = mx + (col === 0 ? -mw * 0.22 : mw * 0.22);
+    let by = startY + row * 72;
+    let btn = { x: bx, y: by, w: btnW, h: btnH, index: i };
+    optionButtons.push(btn);
+    drawButton(btn, currentQuestion.options[i], '#E8833A', '#FFFFFF');
+  }
+
+  hintBtn.x = mx;
+  hintBtn.y = my + 135;
+  drawButton(hintBtn, showHint ? '已顯示提示' : '呼叫提示者 💡', '#4C7A57', '#FFFFFF');
+
+  // 提示氣泡（含右下角呼應右圖的父親小頭像）
+  if (showHint) {
+    let boxW = mw * 0.94;
+    let boxH = 68;
+    let boxY = my + 212;
+
+    fill('#FFF6DC');
+    stroke('#C88A2B');
+    strokeWeight(2.5);
+    rectMode(CENTER);
+    rect(mx, boxY, boxW, boxH, 14);
+    rectMode(CORNER);
+
+    // 氣泡小尖角
+    triangle(mx - boxW * 0.28, boxY - boxH / 2, mx - boxW * 0.24, boxY - boxH / 2 - 12, mx - boxW * 0.20, boxY - boxH / 2);
+
+    // 小頭像徽章
+    drawFatherAvatar(mx - boxW * 0.41, boxY + 2, 0.72);
+
+    noStroke();
+    fill('#5A3E1B');
+    textAlign(LEFT, CENTER);
+    textSize(15);
+    textStyle(NORMAL);
+    text('提示者：' + currentQuestion.hint, mx - boxW * 0.32, boxY);
+    textAlign(CENTER, CENTER);
+  }
+}
+
+// 提示氣泡內的父親小頭像
+function drawFatherAvatar(x, y, s) {
+  push();
+  translate(x, y);
+  scale(s);
+  stroke('#2B2018');
+  strokeWeight(2.4);
+  fill('#3F444A');
+  arc(0, 26, 56, 36, PI, 0);
+  fill('#F6D5B0');
+  ellipse(0, 2, 34, 34);
+  stroke('#2B2018');
+  strokeWeight(2);
+  noFill();
+  ellipse(-7, 2, 9, 9);
+  ellipse(7, 2, 9, 9);
+  line(-2.5, 2, 2.5, 2);
+  arc(0, 12, 10, 6, 0, PI);
+  fill('#2A2D30');
+  arc(0, -10, 36, 22, PI, 0);
+  rect(-23, -11, 46, 5, 2);
+  pop();
+}
+
+function drawHUD() {
+  fill(40, 28, 18, 200);
+  noStroke();
+  rect(20, 20, 210, 56, 12);
+  fill('#FFD97D');
+  textAlign(LEFT, CENTER);
+  textSize(22);
+  textStyle(BOLD);
+  text(`橘子分數：${score} / ${totalOranges}`, 36, 48);
+
+  textAlign(RIGHT, CENTER);
+  fill(255, 250, 235, 220);
+  textSize(16);
+  textStyle(NORMAL);
+  text('使用鍵盤 ← → 移動', width - 26, 44);
+  textAlign(CENTER, CENTER);
+}
+
+// -------------------- 7. 成功闖關畫面（煙花） --------------------
+function drawWinScreen() {
+  setGradient(0, 0, width, height, color('#0D1B2A'), color('#2C3E50'));
+
+  if (frameCount % 25 === 0) {
+    spawnFirework(random(width * 0.15, width * 0.85), random(height * 0.15, height * 0.5));
+  }
+  updateAndDrawFireworks();
+
+  fill('#FFD97D');
+  stroke('#8C4A1F');
+  strokeWeight(6);
+  textSize(min(width * 0.08, 68));
+  textStyle(BOLD);
+  text('成功闖關！', width / 2, height * 0.42);
+
+  noStroke();
+  fill('#FFF8EB');
+  textSize(24);
+  textStyle(NORMAL);
+  text(`恭喜你收集了所有 ${totalOranges} 顆父親的橘子！`, width / 2, height * 0.54);
+
+  retryBtn.x = width / 2;
+  retryBtn.y = height * 0.72;
+  drawButton(retryBtn, '再玩一次', '#E8833A', '#FFFFFF');
+}
+
+function spawnFirework(x, y) {
+  let c = color(random(150, 255), random(120, 255), random(100, 255));
+  for (let i = 0; i < 42; i++) {
+    let angle = random(TWO_PI);
+    let spd = random(1.5, 6);
+    fireworks.push({
+      x: x,
+      y: y,
+      vx: cos(angle) * spd,
+      vy: sin(angle) * spd,
+      alpha: 255,
+      col: c
+    });
+  }
+}
+
+function updateAndDrawFireworks() {
+  noStroke();
+  for (let i = fireworks.length - 1; i >= 0; i--) {
+    let p = fireworks[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.06;
+    p.alpha -= 4;
+    fill(red(p.col), green(p.col), blue(p.col), p.alpha);
+    ellipse(p.x, p.y, 6, 6);
+    if (p.alpha <= 0) fireworks.splice(i, 1);
+  }
+}
+
+// -------------------- 8. 闖關失敗畫面（哭泣玩偶） --------------------
+function drawLoseScreen() {
+  setGradient(0, 0, width, height, color('#2B2D42'), color('#4A3B3B'));
+
+  fill('#FF8A80');
+  textSize(46);
+  textStyle(BOLD);
+  noStroke();
+  text('闖關失敗 — K.O.！', width / 2, height * 0.22);
+
+  push();
+  translate(width / 2, height * 0.48 + sin(frameCount * 0.15) * 3);
+
+  stroke('#2B2018');
+  strokeWeight(3);
+  fill('#F6D5B0');
+  rect(-14, 6, 28, 18, 5);
+  fill('#4A607A');
+  ellipse(0, 56, 88, 78);
+  fill('#D96B27');
+  rect(-40, 18, 80, 19, 8);
+  fill('#F6D5B0');
+  ellipse(0, -18, 112, 102);
+  fill('#2C221E');
+  arc(0, -26, 116, 86, PI, 0);
+
+  stroke('#2B2018');
+  strokeWeight(2.5);
+  noFill();
+  ellipse(-22, -16, 22, 22);
+  ellipse(22, -16, 22, 22);
+  line(-11, -16, 11, -16);
+  line(-31, -16, -13, -12);
+  line(31, -16, 13, -12);
+
+  noStroke();
+  fill('#64B5F6');
+  let tearY = (frameCount * 2.2) % 36;
+  ellipse(-22, -2 + tearY, 10, 16);
+  ellipse(22, -2 + tearY, 10, 16);
+
+  noFill();
+  stroke('#8D4A3A');
+  strokeWeight(4);
+  arc(0, 18, 26, 18, PI, 0);
+  pop();
+
+  noStroke();
+  fill('#FFF0E0');
+  textSize(20);
+  textStyle(NORMAL);
+  text('別灰心！朱自清還在等你一起撿橘子喔。', width / 2, height * 0.68);
+
+  retryBtn.x = width / 2;
+  retryBtn.y = height * 0.8;
+  drawButton(retryBtn, '再玩一次', '#D96B27', '#FFFFFF');
+}
+
+// -------------------- 滑鼠點擊互動 --------------------
+function mousePressed() {
   initAudio();
-  const now = audioCtx.currentTime;
-  const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
-  notes.forEach((freq, idx) => {
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now + idx * 0.12);
-    gain.gain.setValueAtTime(0.25, now + idx * 0.12);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.5);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now + idx * 0.12);
-    osc.stop(now + idx * 0.12 + 0.5);
-  });
+
+  if (gameState === 'COVER') {
+    if (isInside(mouseX, mouseY, startBtn)) {
+      gameState = 'RULES';
+    }
+  } else if (gameState === 'RULES') {
+    if (isInside(mouseX, mouseY, rulesStartBtn)) {
+      resetGameData();
+      gameState = 'PLAYING';
+    }
+  } else if (gameState === 'PLAYING' && isQuestionOpen) {
+    if (isInside(mouseX, mouseY, hintBtn)) {
+      showHint = true;
+      return;
+    }
+    for (let btn of optionButtons) {
+      if (isInside(mouseX, mouseY, btn)) {
+        if (btn.index === currentQuestion.answer) {
+          playCorrectSound();
+          score++;
+          oranges[currentTarget].collected = true;
+          currentTarget++;
+          isQuestionOpen = false;
+          showHint = false;
+          player.canMove = true;
+          feedbackText = '答對了！+1 分 🔔';
+          feedbackTimer = 60;
+
+          if (score >= totalOranges) {
+            gameState = 'WIN';
+          }
+        } else {
+          isQuestionOpen = false;
+          showHint = false;
+          player.canMove = false;
+          gameState = 'TRAIN_ATTACK';
+        }
+        return;
+      }
+    }
+  } else if (gameState === 'WIN' || gameState === 'LOSE') {
+    if (isInside(mouseX, mouseY, retryBtn)) {
+      resetGameData();
+      gameState = 'PLAYING';
+    }
+  }
+}
+
+// -------------------- 輔助繪圖函式 --------------------
+function drawCharacterTag(x, y, label, w) {
+  push();
+  rectMode(CENTER);
+  fill(255, 245, 220, 238);
+  stroke('#8C4A1F');
+  strokeWeight(2);
+  rect(x, y, w, 24, 7);
+  noStroke();
+  fill('#4A2912');
+  textSize(12.5);
+  textStyle(BOLD);
+  text(label, x, y);
+  pop();
+}
+
+function isInside(mx, my, btn) {
+  return (
+    mx >= btn.x - btn.w / 2 &&
+    mx <= btn.x + btn.w / 2 &&
+    my >= btn.y - btn.h / 2 &&
+    my <= btn.y + btn.h / 2
+  );
+}
+
+function drawButton(btn, label, bgColor, textColor) {
+  let hovered = isInside(mouseX, mouseY, btn);
+  push();
+  rectMode(CENTER);
+  fill(hovered ? lerpColor(color(bgColor), color(255), 0.15) : bgColor);
+  stroke('#5C2C10');
+  strokeWeight(3);
+  rect(btn.x, btn.y, btn.w, btn.h, 14);
+  noStroke();
+  fill(textColor);
+  textSize(22);
+  textStyle(BOLD);
+  text(label, btn.x, btn.y);
+  pop();
+}
+
+function setGradient(x, y, w, h, c1, c2) {
+  noFill();
+  for (let i = y; i <= y + h; i += 2) {
+    let inter = map(i, y, y + h, 0, 1);
+    let c = lerpColor(c1, c2, inter);
+    stroke(c);
+    strokeWeight(2);
+    line(x, i, x + w, i);
+  }
+}
+
+function drawLeaves() {
+  noStroke();
+  for (let l of leaves) {
+    push();
+    translate(l.x, l.y);
+    rotate(l.angle);
+    fill(l.color);
+    ellipse(0, 0, l.size, l.size * 0.55);
+    pop();
+
+    l.x += l.speedX;
+    l.y += l.speedY;
+    l.angle += l.spin;
+
+    if (l.y > height + 20) l.y = -20;
+    if (l.x < -20) l.x = width + 20;
+  }
 }
